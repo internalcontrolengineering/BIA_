@@ -1285,7 +1285,17 @@
     let isPrimaryAdmin = false;
     let activeAdminName = 'Administrador';
 
-    function saveBiaConfig(showToastMsg = false) {
+    let lastLocalConfigEditAt = 0;
+    let isSavingConfigToCloud = false;
+
+    function isEditingConfigField(inputId) {
+        const el = $id(inputId);
+        return !!(el && document.activeElement === el);
+    }
+
+    function persistBiaConfigLocally() {
+        lastLocalConfigEditAt = Date.now();
+        biaConfig._updatedAt = lastLocalConfigEditAt;
         try {
             const clean = { ...biaConfig };
             delete clean.backupPassword;
@@ -1293,6 +1303,10 @@
         } catch (e) {
             console.warn('Error guardando biaConfig:', e);
         }
+    }
+
+    function saveBiaConfig(showToastMsg = false) {
+        persistBiaConfigLocally();
         syncBiaSettingsToCloud();
         if (showToastMsg) showToast('Configuración guardada');
     }
@@ -1301,6 +1315,11 @@
     async function syncBiaSettingsToCloud() {
         if (!supabaseClient) initSupabase();
         if (!supabaseClient) return;
+        if (isSavingConfigToCloud) {
+            setTimeout(() => { syncBiaSettingsToCloud(); }, 400);
+            return;
+        }
+        isSavingConfigToCloud = true;
         try {
             const payload = JSON.parse(JSON.stringify(biaConfig));
             delete payload.backupPassword;
@@ -1319,15 +1338,29 @@
                 _cloudSyncWarned = true;
                 console.warn('Supabase bia_settings exception:', err);
             }
+        } finally {
+            isSavingConfigToCloud = false;
         }
     }
 
     async function pullBiaSettingsFromCloud() {
         if (!supabaseClient) initSupabase();
-        if (!supabaseClient) return;
+        if (!supabaseClient || isSavingConfigToCloud) return;
+        if (
+            isEditingConfigField('appNameInput') ||
+            isEditingConfigField('headerSubtitleInput') ||
+            isEditingConfigField('introTextInput') ||
+            (Date.now() - lastLocalConfigEditAt < 3500)
+        ) {
+            return;
+        }
         try {
             const { data, error } = await supabaseClient.from('bia_settings').select('data').eq('id', 1).maybeSingle();
             if (!error && data && data.data && typeof data.data === 'object') {
+                const remoteTs = Number(data.data._updatedAt || 0);
+                const localTs = Number(biaConfig._updatedAt || lastLocalConfigEditAt || 0);
+                if (localTs > remoteTs) return;
+
                 const prevLocalPos = Array.isArray(biaConfig.processOwners) ? biaConfig.processOwners : [];
                 biaConfig = { ...BIA_DEFAULT_CONFIG, ...data.data };
                 if (!Array.isArray(biaConfig.faces)) biaConfig.faces = [];
@@ -3789,8 +3822,14 @@
             applyAdminPermissionsToSettingsModal();
             $id('settingsModal').classList.add('active');
         };
-        $id('closeSettingsBtn').onclick = () => {
-            saveBiaConfig(true);
+        $id('closeSettingsBtn').onclick = async () => {
+            if ($id('appNameInput')) biaConfig.appName = $id('appNameInput').value;
+            if ($id('headerSubtitleInput')) biaConfig.headerSubtitle = $id('headerSubtitleInput').value;
+            if ($id('introTextInput')) biaConfig.introText = $id('introTextInput').value;
+            applyBiaConfig();
+            persistBiaConfigLocally();
+            await syncBiaSettingsToCloud();
+            showToast('Configuración guardada');
             $id('settingsModal').classList.remove('active');
         };
         $id('settingsModal').onclick = (e) => {
@@ -3856,8 +3895,16 @@
         const bindText = (id, key) => {
             const el = $id(id);
             if (!el) return;
-            el.addEventListener('input', () => { biaConfig[key] = el.value; applyBiaConfig(); });
-            el.addEventListener('change', () => { biaConfig[key] = el.value; saveBiaConfig(); applyBiaConfig(); });
+            el.addEventListener('input', () => {
+                biaConfig[key] = el.value;
+                persistBiaConfigLocally();
+                applyBiaConfig();
+            });
+            el.addEventListener('change', () => {
+                biaConfig[key] = el.value;
+                saveBiaConfig();
+                applyBiaConfig();
+            });
         };
         bindText('appNameInput', 'appName');
         bindText('headerSubtitleInput', 'headerSubtitle');
