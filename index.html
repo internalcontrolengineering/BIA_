@@ -2104,16 +2104,26 @@
         const nameEl = $id('introAppName');
         const contentEl = $id('introContent');
 
+        nameEl.style.display = 'none';
+        nameEl.classList.remove('visible');
+        contentEl.style.display = 'flex';
+        contentEl.style.opacity = '1';
         nameEl.textContent = biaConfig.appName || 'BIA';
         if (logoData) {
+            logoImg.classList.remove('animate');
+            void logoImg.offsetWidth;
             logoImg.src = logoData;
             logoImg.style.display = 'block';
+            logoImg.classList.add('animate');
         } else {
             logoImg.style.display = 'none';
         }
         if (hasText) {
             textEl.textContent = biaConfig.introText;
             textEl.style.display = 'block';
+            textEl.style.animation = 'none';
+            void textEl.offsetWidth;
+            textEl.style.animation = '';
         } else {
             textEl.style.display = 'none';
         }
@@ -5865,11 +5875,13 @@
         if (cargarSesion()) {
             iniciarSesion(currentUserRole, isPrimaryAdmin, activeAdminName);
         } else {
-            await syncCloudStateBeforeLogin(2200);
-            loadMatricesState();
-            applyBiaConfig();
             renderCarouselLogin();
             runIntroAnimation();
+            syncCloudStateBeforeLogin(2200).then(() => {
+                loadMatricesState();
+                applyBiaConfig();
+                renderCarouselLogin();
+            });
         }
     });
 </script>
